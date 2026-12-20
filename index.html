@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Ma musique</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f3efe8;--card:#fffdf9;--ink:#1d1a17;--mute:#7a7268;--acc:#b8322a;--line:#ddd5c8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#15130f;--card:#1f1c17;--ink:#f1ebe0;--mute:#9a9186;--acc:#e8574d;--line:#332e27}}
+:root[data-theme="dark"]{--bg:#15130f;--card:#1f1c17;--ink:#f1ebe0;--mute:#9a9186;--acc:#e8574d;--line:#332e27}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Georgia,"Times New Roman",serif}
+body{max-width:520px;margin:0 auto;padding:16px 16px 40px}
+h1{font-size:28px;margin:4px 0 14px;font-weight:700;letter-spacing:-.5px}
+.player{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;text-align:center}
+.disc{width:150px;height:150px;border-radius:50%;margin:0 auto 14px;background:repeating-radial-gradient(circle,#111 0 2px,#1c1c1c 2px 4px);position:relative;border:1px solid var(--line)}
+.disc::after{content:"";position:absolute;inset:55px;border-radius:50%;background:var(--acc)}
+.disc.spin{animation:s 6s linear infinite}
+@keyframes s{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.disc.spin{animation:none}}
+#title{font-size:18px;font-weight:700;min-height:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub{color:var(--mute);font-size:14px;min-height:20px}
+input[type=range]{width:100%;accent-color:var(--acc);margin:12px 0 2px}
+.times{display:flex;justify-content:space-between;color:var(--mute);font-size:13px}
+.ctrl{display:flex;justify-content:center;align-items:center;gap:14px;margin-top:10px}
+button{font:inherit;color:var(--ink);background:none;border:1px solid var(--line);border-radius:999px;min-width:48px;height:48px;padding:0 14px;cursor:pointer}
+button:focus-visible,label:focus-within{outline:2px solid var(--acc);outline-offset:2px}
+button.main{background:var(--acc);border-color:var(--acc);color:#fff;width:64px;height:64px;font-size:22px}
+button.on{border-color:var(--acc);color:var(--acc)}
+.add{display:block;margin:16px 0 8px;text-align:center;background:var(--ink);color:var(--bg);border-radius:10px;padding:14px;font-weight:700;cursor:pointer}
+.add input{position:absolute;opacity:0;width:1px;height:1px}
+ul{list-style:none;margin:0;padding:0}
+li{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line);padding:6px 0}
+li .t{flex:1;min-width:0;text-align:left;border:none;border-radius:6px;height:auto;padding:10px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li.cur .t{color:var(--acc);font-weight:700}
+li .x{min-width:40px;height:40px;color:var(--mute)}
+.empty{color:var(--mute);text-align:center;padding:24px 8px}
+#msg{color:var(--acc);font-size:14px;min-height:18px;text-align:center}
+</style>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ma musique">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#15130f">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+</head>
+<body>
+<h1>Ma musique</h1>
+<div class="player">
+  <div class="disc" id="disc"></div>
+  <div id="title">Aucun morceau</div>
+  <div class="sub" id="sub">Ajoute tes MP3 ci-dessous</div>
+  <input type="range" id="seek" min="0" max="1000" value="0" aria-label="Progression">
+  <div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+  <div class="ctrl">
+    <button id="shuf" aria-label="Aléatoire">⇄</button>
+    <button id="prev" aria-label="Précédent">⏮</button>
+    <button id="play" class="main" aria-label="Lecture">▶</button>
+    <button id="next" aria-label="Suivant">⏭</button>
+    <button id="rep" aria-label="Répéter">↻</button>
+  </div>
+</div>
+<label class="add">+ Ajouter des MP3<input type="file" id="file" accept="audio/*,.mp3" multiple></label>
+<div id="msg"></div>
+<ul id="list"></ul>
+<audio id="au" preload="metadata"></audio>
+<script>
+(function(){
+var au=document.getElementById('au'),list=document.getElementById('list'),db=null,tracks=[],idx=-1,shuffle=false,repeat=false,url=null,mem=[];
+var $=function(i){return document.getElementById(i)};
+function msg(t){$('msg').textContent=t||''}
+function fmt(s){if(!isFinite(s))return'0:00';s=Math.floor(s);return Math.floor(s/60)+':'+('0'+s%60).slice(-2)}
+function open(){return new Promise(function(res){
+  try{var r=indexedDB.open('ma-musique',1);
+  r.onupgradeneeded=function(){r.result.createObjectStore('t',{keyPath:'id',autoIncrement:true})};
+  r.onsuccess=function(){db=r.result;res()};r.onerror=function(){res()}}catch(e){res()}})}
+function all(){return new Promise(function(res){
+  if(!db)return res(mem);
+  try{var q=db.transaction('t').objectStore('t').getAll();q.onsuccess=function(){res(q.result)};q.onerror=function(){res([])}}catch(e){res([])}})}
+function put(rec){return new Promise(function(res){
+  if(!db){rec.id=Date.now()+Math.random();mem.push(rec);return res()}
+  try{var tx=db.transaction('t','readwrite');tx.objectStore('t').add(rec);tx.oncomplete=res;tx.onerror=res}catch(e){res()}})}
+function del(id){return new Promise(function(res){
+  if(!db){mem=mem.filter(function(r){return r.id!==id});return res()}
+  try{var tx=db.transaction('t','readwrite');tx.objectStore('t').delete(id);tx.oncomplete=res;tx.onerror=res}catch(e){res()}})}
+function render(){
+  list.innerHTML='';
+  if(!tracks.length){list.innerHTML='<li class="empty">Ta bibliothèque est vide. Touche « Ajouter des MP3 » pour choisir des fichiers sur ton téléphone.</li>';return}
+  tracks.forEach(function(t,i){
+    var li=document.createElement('li');if(i===idx)li.className='cur';
+    var b=document.createElement('button');b.className='t';b.textContent=t.name;b.onclick=function(){load(i,true)};
+    var x=document.createElement('button');x.className='x';x.textContent='✕';x.setAttribute('aria-label','Supprimer '+t.name);
+    x.onclick=function(){remove(i)};
+    li.appendChild(b);li.appendChild(x);list.appendChild(li)})}
+function load(i,go){
+  if(i<0||i>=tracks.length)return;
+  idx=i;var t=tracks[i];
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(t.blob);au.src=url;
+  $('title').textContent=t.name;$('sub').textContent=(i+1)+' sur '+tracks.length;
+  if('mediaSession' in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:t.name})}catch(e){}}
+  render();
+  if(go)au.play().catch(function(){})}
+function next(auto){
+  if(!tracks.length)return;
+  if(auto&&repeat){au.currentTime=0;au.play();return}
+  var n=shuffle?Math.floor(Math.random()*tracks.length):(idx+1)%tracks.length;
+  if(auto&&!shuffle&&idx===tracks.length-1&&!repeat){load(0,false);return}
+  load(n,true)}
+function prev(){
+  if(!tracks.length)return;
+  if(au.currentTime>3){au.currentTime=0;return}
+  load((idx-1+tracks.length)%tracks.length,true)}
+function remove(i){
+  var t=tracks[i];
+  del(t.id).then(function(){
+    var was=i===idx;tracks.splice(i,1);
+    if(was){au.pause();au.removeAttribute('src');idx=-1;$('title').textContent='Aucun morceau';$('sub').textContent='';if(tracks.length)load(Math.min(i,tracks.length-1),false)}
+    else if(i<idx)idx--;
+    render()})}
+$('file').onchange=function(e){
+  var fs=Array.prototype.slice.call(e.target.files);
+  if(!fs.length)return;
+  msg('Ajout en cours…');
+  var p=Promise.resolve();
+  fs.forEach(function(f){p=p.then(function(){return put({name:f.name.replace(/\.[^.]+$/,''),blob:f,added:Date.now()})})});
+  p.then(all).then(function(r){
+    var cur=idx>=0?tracks[idx].id:null;
+    tracks=r;idx=cur?tracks.findIndex(function(t){return t.id===cur}):-1;
+    msg(fs.length+' morceau'+(fs.length>1?'x':'')+' ajouté'+(fs.length>1?'s':''));
+    render();if(idx<0)load(0,false);e.target.value=''})};
+$('play').onclick=function(){
+  if(idx<0&&tracks.length)return load(0,true);
+  if(au.paused)au.play().catch(function(){});else au.pause()};
+$('next').onclick=function(){next(false)};
+$('prev').onclick=prev;
+$('shuf').onclick=function(){shuffle=!shuffle;this.classList.toggle('on',shuffle)};
+$('rep').onclick=function(){repeat=!repeat;this.classList.toggle('on',repeat)};
+au.onplay=function(){$('play').textContent='⏸';$('disc').classList.add('spin')};
+au.onpause=function(){$('play').textContent='▶';$('disc').classList.remove('spin')};
+au.onended=function(){next(true)};
+au.onerror=function(){if(idx>=0)msg('Ce fichier ne se lit pas. Essaie un autre MP3.')};
+au.ontimeupdate=function(){
+  $('cur').textContent=fmt(au.currentTime);
+  if(au.duration)$('seek').value=Math.floor(au.currentTime/au.duration*1000)};
+au.onloadedmetadata=function(){$('dur').textContent=fmt(au.duration)};
+$('seek').oninput=function(){if(au.duration)au.currentTime=this.value/1000*au.duration};
+if('mediaSession' in navigator){try{
+  navigator.mediaSession.setActionHandler('play',function(){au.play()});
+  navigator.mediaSession.setActionHandler('pause',function(){au.pause()});
+  navigator.mediaSession.setActionHandler('nexttrack',function(){next(false)});
+  navigator.mediaSession.setActionHandler('previoustrack',prev)}catch(e){}}
+open().then(all).then(function(r){tracks=r;render();if(tracks.length)load(0,false)});
+})();
+</script>
+</body>
+</html>
